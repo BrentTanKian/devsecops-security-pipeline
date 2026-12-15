@@ -1,0 +1,124 @@
+name: Application Security Pipeline
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # ==========================================
+  # SAST - Static Application Security Testing
+  # ==========================================
+
+  sast:
+    name: Semgrep SAST Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: pip install semgrep
+
+      - name: Run SAST scan
+        run: |
+          semgrep scan \
+            --config p/python \
+            --config p/security-audit \
+            --json \
+            --output semgrep-report.json \
+            --error \
+            app.py
+
+      - name: Upload SAST report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-report
+          path: semgrep-report.json
+
+  # ===========================================
+  # DAST - Dynamic Application Security Testing
+  # ===========================================
+
+  dast:
+    name: OWASP ZAP DAST Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install application dependencies
+        run: pip install -r requirements.txt
+
+      - name: Start Flask application
+        run: |
+          nohup python app.py > flask.log 2>&1 &
+          echo $! > flask.pid
+
+      - name: Wait for application readiness
+        run: |
+          curl --fail \
+            --retry 15 \
+            --retry-delay 2 \
+            --retry-connrefused \
+            http://127.0.0.1:5000/health
+
+      - name: Prepare report directory
+        run: |
+          mkdir -p zap-reports
+          chmod 777 zap-reports
+
+      - name: Run OWASP ZAP full scan
+        run: |
+          docker run --rm \
+            --network host \
+            -v "${{ github.workspace }}/zap-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-full-scan.py \
+            -t http://127.0.0.1:5000 \
+            -m 1 \
+            -r zap-report.html \
+            -J zap-report.json
+
+      - name: Stop Flask application
+        if: always()
+        run: |
+          if [ -f flask.pid ]; then
+            kill "$(cat flask.pid)" 2>/dev/null || true
+            rm -f flask.pid
+          fi
+
+      - name: Upload DAST reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-reports
+          path: zap-reports/
+
+      - name: Upload application logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flask-logs
+          path: flask.log
