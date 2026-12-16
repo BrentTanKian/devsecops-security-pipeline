@@ -1,7 +1,7 @@
 
 import sqlite3
 
-from flask import Flask, request, render_template_string
+from flask import Flask, request, render_template
 
 app = Flask(__name__)
 
@@ -21,6 +21,12 @@ def add_security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
+    )
 
     return response
 
@@ -87,13 +93,10 @@ def search():
         results = conn.execute(query, (username,)).fetchall()
 
         # Jinja automatically escapes template variables
-        return render_template_string(
-            """
-            <h2>Search Results</h2>
-            <pre>{{ results }}</pre>
-            """,
-            results=results
-        )
+        return render_template(
+                "search.html",
+                results=results
+            )
 
     except sqlite3.Error:
         # Log diagnostic information internally
@@ -110,9 +113,8 @@ def search():
 def greet():
     name = request.args.get("name", "guest")
 
-    # Static template with automatic HTML escaping
-    return render_template_string(
-        "<h1>Hello, {{ name }}!</h1>",
+    return render_template(
+        "greet.html",
         name=name
     )
 
