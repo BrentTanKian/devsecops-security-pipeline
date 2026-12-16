@@ -1,11 +1,28 @@
+
 import sqlite3
 
-from flask import Flask, request, session
+from flask import Flask, request, render_template_string
 
 app = Flask(__name__)
 
-# VULN-01: Hardcoded secret key
-app.secret_key = "insecure-demo-secret-key"
+
+# Apply security headers to all HTTP responses
+@app.after_request
+def add_security_headers(response):
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'none'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'none'; "
+        "object-src 'none'"
+    )
+
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+
+    return response
 
 
 def get_db():
@@ -33,8 +50,6 @@ def get_db():
 
 @app.route("/")
 def index():
-    session["visited"] = True
-
     return """
         <h1>User Directory</h1>
         <p>Application Security Testing Demo</p>
@@ -65,16 +80,27 @@ def search():
 
     conn = get_db()
 
-    # VULN-02: SQL injection
-    query = f"SELECT * FROM users WHERE username = '{username}'"
-
     try:
-        results = conn.execute(query).fetchall()
-        return f"<h2>Search Results</h2><pre>{results}</pre>"
+        # Parameterised query prevents SQL injection
+        query = "SELECT * FROM users WHERE username = ?"
 
-    except sqlite3.Error as error:
-        # VULN-03: Verbose error disclosure
-        return f"Database error: {error}", 500
+        results = conn.execute(query, (username,)).fetchall()
+
+        # Jinja automatically escapes template variables
+        return render_template_string(
+            """
+            <h2>Search Results</h2>
+            <pre>{{ results }}</pre>
+            """,
+            results=results
+        )
+
+    except sqlite3.Error:
+        # Log diagnostic information internally
+        app.logger.exception("Database query failed")
+
+        # Return a generic error response
+        return "An internal error occurred.", 500
 
     finally:
         conn.close()
@@ -84,8 +110,11 @@ def search():
 def greet():
     name = request.args.get("name", "guest")
 
-    # VULN-04: Reflected cross-site scripting
-    return f"<h1>Hello, {name}!</h1>"
+    # Static template with automatic HTML escaping
+    return render_template_string(
+        "<h1>Hello, {{ name }}!</h1>",
+        name=name
+    )
 
 
 @app.route("/health")
@@ -93,14 +122,11 @@ def health():
     return {"status": "healthy"}
 
 
-# VULN-05: Missing HTTP security headers
-# VULN-06: Debug mode enabled
-
 if __name__ == "__main__":
     app.run(
         host="127.0.0.1",
         port=5000,
-        debug=True,
+        debug=False,
         use_debugger=False,
         use_reloader=False
     )
